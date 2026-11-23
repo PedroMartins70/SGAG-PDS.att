@@ -7,11 +7,30 @@ import { validarTurmas, vincularTurmas } from './avaliador.service.js';
 const PAPEIS_COM_EMAIL_EDITAVEL = ['lider', 'vice_lider', 'avaliador'];
 
 /**
+ * Remove uma conta que acabou de ser criada (usado para desfazer um cadastro que não
+ * pôde ser concluído, para não sobrar uma conta pela metade).
+ *
+ * @param {string} userId UUID da conta.
+ * @returns {Promise<void>}
+ */
+async function desfazerConta(userId) {
+  const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (error) {
+    console.error('Falha ao desfazer a criacao da conta', userId, error.message);
+  }
+}
+
+/**
  * Cria a conta de acesso (auth.users) e o perfil (profiles) de um
  * Líder, Vice-Líder ou Avaliador. Executado apenas pelo Professor.
  *
  * O usuário é criado com user_metadata { role, nome }; a trigger do banco
  * valida o papel e cria o perfil automaticamente em profiles.
+ *
+ * TODA conta nova nasce marcada com senha_temporaria = true: o professor cadastra
+ * com a senha padrão e, no primeiro login, a pessoa é obrigada a criar uma senha
+ * própria (a mesma tela da senha temporária). Se não for possível marcar a conta,
+ * o cadastro é desfeito, para nunca existir uma conta nova presa à senha padrão.
  *
  * Para o Avaliador, é obrigatório informar as turmas que ele poderá ver
  * (turma_ids). As turmas são validadas ANTES de criar a conta, e se o vínculo
@@ -24,7 +43,7 @@ const PAPEIS_COM_EMAIL_EDITAVEL = ['lider', 'vice_lider', 'avaliador'];
  * @param {Object} dados Dados validados do novo perfil.
  * @param {string} dados.nome Nome completo.
  * @param {string} dados.email E-mail único.
- * @param {string} dados.senha Senha de acesso.
+ * @param {string} dados.senha Senha de acesso (a senha padrão definida pelo professor).
  * @param {'lider'|'vice_lider'|'avaliador'} dados.role Papel do novo perfil.
  * @param {string[]} [dados.turma_ids] Turmas do avaliador (obrigatório só para avaliador).
  * @param {string} professorId UUID do professor executor.
@@ -75,6 +94,18 @@ export async function criarPerfil({ nome, email, senha, role, turma_ids: turmaId
     throw new AppError(500, 'Falha ao criar o perfil. Tente novamente.');
   }
 
+  // A conta nasce com a senha padrão: exige uma senha própria já no primeiro login
+  const { error: marcaError } = await supabaseAdmin
+    .from('profiles')
+    .update({ senha_temporaria: true })
+    .eq('id', userId);
+
+  if (marcaError) {
+    console.error('Erro ao exigir a troca de senha no primeiro login:', marcaError);
+    await desfazerConta(userId);
+    throw new AppError(500, 'Falha ao criar o perfil. Tente novamente.');
+  }
+
   const idsDasTurmas = turmasValidas.map((t) => t.id);
 
   if (ehAvaliador) {
@@ -82,10 +113,7 @@ export async function criarPerfil({ nome, email, senha, role, turma_ids: turmaId
       await vincularTurmas(userId, idsDasTurmas);
     } catch (erroVinculo) {
       // Desfaz a conta para não ficar um avaliador sem nenhuma turma
-      const { error: desfazerError } = await supabaseAdmin.auth.admin.deleteUser(userId);
-      if (desfazerError) {
-        console.error('Falha ao desfazer a criacao do avaliador', userId, desfazerError.message);
-      }
+      await desfazerConta(userId);
       throw erroVinculo;
     }
   }
@@ -94,6 +122,7 @@ export async function criarPerfil({ nome, email, senha, role, turma_ids: turmaId
     nome,
     email,
     role,
+    troca_de_senha_no_primeiro_login: true,
     ...(ehAvaliador ? { turma_ids: idsDasTurmas } : {}),
   });
 
