@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middlewares/error.middleware.js';
 import { registrarAuditoria } from '../utils/audit.js';
+import { anoEmFocoId } from './ano.service.js';
 
 const COLUNAS = 'id, titulo, descricao, url, created_at, updated_at';
 
@@ -16,15 +17,17 @@ async function auditar(id, acao, professorId, detalhes) {
 }
 
 /**
- * Lista todos os relatórios (valem para todas as turmas), do mais novo para o mais antigo.
+ * Lista os relatórios do ano letivo em foco (valem para todas as turmas), do mais novo para o mais antigo.
  *
  * @returns {Promise<Object[]>} Relatórios.
  * @throws {AppError} 500 se a consulta falhar.
  */
 export async function listarRelatorios() {
+  const anoId = await anoEmFocoId();
   const { data, error } = await supabaseAdmin
     .from('relatorios')
     .select(COLUNAS)
+    .eq('ano_id', anoId)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -44,9 +47,10 @@ export async function listarRelatorios() {
  * @returns {Promise<Object>} Relatório criado.
  */
 export async function criarRelatorio({ titulo, descricao, url, professorId }) {
+  const anoId = await anoEmFocoId();
   const { data, error } = await supabaseAdmin
     .from('relatorios')
-    .insert({ titulo, descricao, url, criado_por: professorId })
+    .insert({ titulo, descricao, url, criado_por: professorId, ano_id: anoId })
     .select(COLUNAS)
     .single();
 

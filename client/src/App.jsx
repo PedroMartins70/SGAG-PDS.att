@@ -3,6 +3,7 @@ import { Clock } from 'lucide-react';
 import { ThemeProvider } from './theme/ThemeProvider.jsx';
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 import { ToastProvider } from './components/ui/Toast.jsx';
+import AnoBanner from './components/AnoBanner.jsx';
 import Login from './screens/Login.jsx';
 import RegisterForm from './screens/RegisterForm.jsx';
 import Dashboard from './screens/Dashboard.jsx';
@@ -107,6 +108,7 @@ export default function App() {
       <AuthProvider>
         <ToastProvider>
           <AvisoSessao />
+          <AnoBanner />
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/cadastro" element={<Navigate to="/cadastro/professor" replace />} />

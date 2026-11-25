@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middlewares/error.middleware.js';
 import { registrarAuditoria } from '../utils/audit.js';
 import { urlsDasLogos } from './arquivo.service.js';
+import { obterAnoAtual } from './ano.service.js';
 
 /** Limite máximo de grupos por turma (regra de negócio). */
 export const LIMITE_GRUPOS_POR_TURMA = 7;
@@ -322,11 +323,21 @@ export async function removerIntegrante({ grupoId, integranteId, professorId }) 
  * @throws {AppError} 400 se o perfil já for líder ou vice de outro grupo.
  */
 async function garantirPerfilLivreEmOutroGrupo(perfilId, grupoId) {
-  const { data, error } = await supabaseAdmin
+  // Só conta como "já é líder de outro grupo" dentro do MESMO ano letivo (em anos diferentes pode: quem repete de ano)
+  const { data: grupoAlvo } = await supabaseAdmin
     .from('grupos')
-    .select('id, nome')
+    .select('turmas(ano_id)')
+    .eq('id', grupoId)
+    .maybeSingle();
+  const anoDoGrupo = grupoAlvo?.turmas?.ano_id;
+
+  let consulta = supabaseAdmin
+    .from('grupos')
+    .select('id, nome, turmas!inner(ano_id)')
     .or(`lider_id.eq.${perfilId},vice_lider_id.eq.${perfilId}`)
     .neq('id', grupoId);
+  if (anoDoGrupo) consulta = consulta.eq('turmas.ano_id', anoDoGrupo);
+  const { data, error } = await consulta;
 
   if (error) {
     throw new AppError(500, 'Falha ao verificar os grupos do perfil');
@@ -673,10 +684,13 @@ export async function obterGrupoDetalhado(grupoId, bimestre = 1) {
  * @throws {AppError} 404 se o usuário não liderar nenhum grupo.
  */
 export async function obterMeuGrupo(userId) {
+  // Só o grupo do ano letivo ATUAL (os grupos de anos anteriores ficam só para consulta do professor)
+  const anoAtual = await obterAnoAtual();
   const { data: grupo, error } = await supabaseAdmin
     .from('grupos')
-    .select('id, turma_id, nome, lider_id, vice_lider_id')
+    .select('id, turma_id, nome, lider_id, vice_lider_id, turmas!inner(ano_id)')
     .or(`lider_id.eq.${userId},vice_lider_id.eq.${userId}`)
+    .eq('turmas.ano_id', anoAtual.id)
     .maybeSingle();
 
   if (error || !grupo) {

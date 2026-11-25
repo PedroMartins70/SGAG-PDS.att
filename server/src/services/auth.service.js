@@ -229,6 +229,7 @@ export async function listarUsuariosRedefiniveis(usuario) {
     .from('profiles')
     .select('id, nome, email, role, is_active, senha_temporaria')
     .in('role', PERFIS_REDEFINIVEIS)
+    .eq('is_active', true)
     .order('nome', { ascending: true });
 
   if (error) {
@@ -301,11 +302,8 @@ export async function redefinirSenhaPorProfessor({ perfilId, usuario }) {
 }
 
 /**
- * O próprio usuário troca a senha (obrigatório no primeiro login e depois de uma senha temporária).
+ * O próprio usuário troca a senha (obrigatório depois de uma senha temporária).
  * Confere a senha atual primeiro, com a mesma proteção contra força bruta do login.
- *
- * A senha nova precisa ser DIFERENTE da atual. Como a conta nasce com a senha padrão
- * (a mesma para todo mundo), aceitar a mesma senha deixaria a conta presa à senha padrão.
  *
  * @param {Object} params Parâmetros.
  * @param {Object} params.usuario Usuário autenticado.
@@ -313,13 +311,9 @@ export async function redefinirSenhaPorProfessor({ perfilId, usuario }) {
  * @param {string} params.novaSenha Nova senha (já validada).
  * @param {string} [params.ip] IP de origem.
  * @returns {Promise<{success: boolean}>} Resultado.
- * @throws {AppError} 400 se a senha nova for igual à atual; 401 se a senha atual estiver errada; 429 se bloqueado.
+ * @throws {AppError} 401 se a senha atual estiver errada; 429 se bloqueado.
  */
 export async function trocarSenha({ usuario, senhaAtual, novaSenha, ip }) {
-  if (senhaAtual === novaSenha) {
-    throw new AppError(400, 'A senha nova precisa ser diferente da senha atual');
-  }
-
   const perfil = await obterPerfil(usuario.id);
   const email = normalizarEmail(perfil.email);
 

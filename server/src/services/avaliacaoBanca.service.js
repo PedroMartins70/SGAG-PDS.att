@@ -85,7 +85,7 @@ function identificarAvaliador(avaliadorId, { visao, nomes, rotulos }) {
 async function buscarGrupo(grupoId) {
   const { data: grupo, error } = await supabaseAdmin
     .from('grupos')
-    .select('id, turma_id, nome, lider_id, vice_lider_id')
+    .select('id, turma_id, nome, lider_id, vice_lider_id, turmas(ano_id)')
     .eq('id', grupoId)
     .maybeSingle();
 
@@ -164,7 +164,7 @@ export async function listarAvaliacoesBanca(grupoId, usuario, bimestre = 1) {
 
   await garantirAvaliadorNaTurma(usuario, grupo.turma_id);
 
-  const periodo = await obterPeriodo(bimestreValido);
+  const periodo = await obterPeriodo(bimestreValido, grupo.turmas?.ano_id);
 
   let consulta = supabaseAdmin
     .from('avaliacoes_banca')
@@ -255,7 +255,7 @@ export async function salvarAvaliacaoBanca({ grupoId, bimestre, notas, itens, co
   await garantirAvaliadorNaTurma(usuario, grupo.turma_id);
 
   // Trava de segurança: só avalia dentro do período definido pelo professor
-  const periodo = await obterPeriodo(bimestreValido);
+  const periodo = await obterPeriodo(bimestreValido, grupo.turmas?.ano_id);
   if (!periodo.aberto) {
     throw new AppError(403, periodo.mensagem);
   }

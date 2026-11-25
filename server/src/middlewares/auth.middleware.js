@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../config/supabase.js';
+import { marcarProfessor } from '../utils/contextoAno.js';
 import { AppError, asyncHandler } from './error.middleware.js';
 
 /**
@@ -22,7 +23,10 @@ const extractToken = (req) => {
 /**
  * Middleware de autenticação obrigatória.
  * Valida o JWT via Supabase Auth e carrega o perfil ativo do usuário
- * (professor, lider ou vice_lider) em `req.user`.
+ * (professor, lider, vice_lider ou avaliador) em `req.user`.
+ *
+ * Também informa ao contexto do ano letivo se quem chama é professor: só o professor
+ * pode abrir um ano arquivado; para os demais perfis vale sempre o ano atual.
  */
 export const requireAuth = asyncHandler(async (req, res, next) => {
   const token = extractToken(req);
@@ -47,13 +51,14 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   }
 
   req.user = { id: perfil.id, nome: perfil.nome, email: perfil.email, role: perfil.role };
+  marcarProfessor(perfil.role === 'professor');
   return next();
 });
 
 /**
  * Middleware de autorização por papel (RBAC).
  *
- * @param {...('professor'|'lider'|'vice_lider')} roles Papéis permitidos.
+ * @param {...('professor'|'lider'|'vice_lider'|'avaliador')} roles Papéis permitidos.
  * @returns {Function} Middleware Express.
  */
 export const requireRoles = (...roles) => (req, res, next) => {

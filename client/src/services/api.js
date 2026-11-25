@@ -9,6 +9,41 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 /** Mensagem exibida na tela de login quando a sessão acaba. */
 export const MENSAGEM_SESSAO_EXPIRADA = 'Sua sessão expirou. Entre novamente para continuar.';
 
+/** Chave (no navegador) do ano letivo que o professor abriu. Sem ela, vale o ano atual. */
+const CHAVE_ANO_EM_FOCO = 'sgag-ano-em-foco';
+
+/**
+ * Lê o ano letivo arquivado que o professor está vendo.
+ *
+ * @returns {{id: string, ano: number}|null} Ano em foco, ou null quando está no ano atual.
+ */
+export function lerAnoEmFoco() {
+  try {
+    const salvo = JSON.parse(window.localStorage.getItem(CHAVE_ANO_EM_FOCO));
+    return salvo?.id ? salvo : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Define (ou limpa) o ano letivo que o professor está vendo.
+ * O servidor só respeita este pedido para o professor; os demais perfis sempre veem o ano atual.
+ *
+ * @param {{id: string, ano: number}|null} ano Ano arquivado a abrir, ou null para voltar ao ano atual.
+ */
+export function definirAnoEmFoco(ano) {
+  try {
+    if (ano) {
+      window.localStorage.setItem(CHAVE_ANO_EM_FOCO, JSON.stringify({ id: ano.id, ano: ano.ano }));
+    } else {
+      window.localStorage.removeItem(CHAVE_ANO_EM_FOCO);
+    }
+  } catch {
+    /* armazenamento indisponível */
+  }
+}
+
 /** Função chamada quando a API indica que a sessão acabou (registrada pelo AuthProvider). */
 let aoExpirarSessao = null;
 
@@ -57,6 +92,9 @@ function indicaSessaoInvalida(token, mensagem) {
  * Injeta o token Bearer da sessão Supabase quando informado.
  * Se a API disser que a sessão acabou (401), encerra a sessão e leva ao login.
  *
+ * Quando o professor abriu um ano letivo arquivado, todas as chamadas levam o
+ * parâmetro ano_id, e o servidor devolve os dados daquele ano.
+ *
  * @param {string} caminho Rota da API (ex.: '/auth/login').
  * @param {Object} [opcoes] Opções da requisição.
  * @param {string} [opcoes.method] Método HTTP (GET, POST, PUT, DELETE).
@@ -66,7 +104,10 @@ function indicaSessaoInvalida(token, mensagem) {
  * @throws {Error} Lança erro com a mensagem retornada pela API.
  */
 export async function api(caminho, { method = 'GET', body, token } = {}) {
-  const resposta = await fetch(`${API_URL}/api${caminho}`, {
+  const foco = lerAnoEmFoco();
+  const parametroAno = foco ? `${caminho.includes('?') ? '&' : '?'}ano_id=${encodeURIComponent(foco.id)}` : '';
+
+  const resposta = await fetch(`${API_URL}/api${caminho}${parametroAno}`, {
     method,
     headers: {
       'Content-Type': 'application/json',

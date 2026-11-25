@@ -16,6 +16,7 @@ import LinkPrivacidade from '../components/PoliticaPrivacidade.jsx';
 import AlterarSenha from '../components/TrocarSenha.jsx';
 import { api } from '../services/api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import AnoLetivo from '../components/AnoLetivo.jsx';
 import Avaliacao from './Avaliacao.jsx';
 
 /**
@@ -191,7 +192,10 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">{conteudo()}</main>
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        {professor && <AnoLetivo />}
+        {conteudo()}
+      </main>
 
       <footer className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pb-8 text-center text-xs text-text-muted sm:px-6">
         <LinkPrivacidade />

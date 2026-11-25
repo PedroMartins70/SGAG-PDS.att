@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middlewares/error.middleware.js';
 import { registrarAuditoria } from '../utils/audit.js';
+import { anoEmFocoId, obterAnoAtual } from './ano.service.js';
 
 const FUSO = 'America/Sao_Paulo';
 const TABELA = 'periodos_avaliacao_banca';
@@ -71,13 +72,19 @@ function montar(bimestre, linha) {
 }
 
 /**
- * Busca a linha do período de um bimestre (ou null se não houver).
+ * Busca a linha do período de um bimestre em um ano letivo (ou null se não houver).
  *
  * @param {number} bimestre Bimestre (1 a 4).
+ * @param {string} anoId UUID do ano letivo.
  * @returns {Promise<Object|null>} Linha da tabela.
  */
-async function buscarLinha(bimestre) {
-  const { data, error } = await supabaseAdmin.from(TABELA).select('*').eq('bimestre', bimestre).maybeSingle();
+async function buscarLinha(bimestre, anoId) {
+  const { data, error } = await supabaseAdmin
+    .from(TABELA)
+    .select('*')
+    .eq('bimestre', bimestre)
+    .eq('ano_id', anoId)
+    .maybeSingle();
   if (error) {
     console.error('Erro em buscarLinha:', error);
     throw new AppError(500, 'Falha ao consultar o periodo de avaliacao');
@@ -89,19 +96,22 @@ async function buscarLinha(bimestre) {
  * Período de UM bimestre, já com a situação (aberto, encerrado...).
  *
  * @param {number} bimestre Bimestre (1 a 4).
+ * @param {string} [anoId] Ano letivo do período (ex.: o ano do grupo avaliado). Sem ele, vale o ano atual.
  * @returns {Promise<Object>} Período do bimestre.
  */
-export async function obterPeriodo(bimestre) {
-  return montar(bimestre, await buscarLinha(bimestre));
+export async function obterPeriodo(bimestre, anoId) {
+  const ano = anoId ?? (await obterAnoAtual()).id;
+  return montar(bimestre, await buscarLinha(bimestre, ano));
 }
 
 /**
- * Períodos dos 4 bimestres (os sem datas vêm como "nao_definido").
+ * Períodos dos 4 bimestres do ano letivo em foco (os sem datas vêm como "nao_definido").
  *
  * @returns {Promise<Object[]>} Lista com 4 períodos.
  */
 export async function listarPeriodos() {
-  const { data, error } = await supabaseAdmin.from(TABELA).select('*');
+  const anoId = await anoEmFocoId();
+  const { data, error } = await supabaseAdmin.from(TABELA).select('*').eq('ano_id', anoId);
   if (error) {
     console.error('Erro em listarPeriodos:', error);
     throw new AppError(500, 'Falha ao listar os periodos de avaliacao');
@@ -110,7 +120,7 @@ export async function listarPeriodos() {
 }
 
 /**
- * Define (ou altera) o período de um bimestre. Exclusivo do professor.
+ * Define (ou altera) o período de um bimestre no ano letivo em foco. Exclusivo do professor.
  *
  * @param {Object} params Parâmetros.
  * @param {number} params.bimestre Bimestre (1 a 4).
@@ -120,13 +130,21 @@ export async function listarPeriodos() {
  * @returns {Promise<Object>} Período salvo.
  */
 export async function definirPeriodo({ bimestre, abre_em, fecha_em, usuario }) {
-  const anterior = await buscarLinha(bimestre);
+  const anoId = await anoEmFocoId();
+  const anterior = await buscarLinha(bimestre, anoId);
 
   const { data, error } = await supabaseAdmin
     .from(TABELA)
     .upsert(
-      { bimestre, abre_em, fecha_em, atualizado_por: usuario.id, updated_at: new Date().toISOString() },
-      { onConflict: 'bimestre' }
+      {
+        ano_id: anoId,
+        bimestre,
+        abre_em,
+        fecha_em,
+        atualizado_por: usuario.id,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'ano_id,bimestre' }
     )
     .select()
     .single();
@@ -146,7 +164,7 @@ export async function definirPeriodo({ bimestre, abre_em, fecha_em, usuario }) {
 }
 
 /**
- * Remove o período de um bimestre (a avaliação volta a ficar bloqueada).
+ * Remove o período de um bimestre do ano letivo em foco (a avaliação volta a ficar bloqueada).
  *
  * @param {Object} params Parâmetros.
  * @param {number} params.bimestre Bimestre (1 a 4).
@@ -154,12 +172,13 @@ export async function definirPeriodo({ bimestre, abre_em, fecha_em, usuario }) {
  * @returns {Promise<Object>} Período do bimestre (agora "nao_definido").
  */
 export async function removerPeriodo({ bimestre, usuario }) {
-  const existente = await buscarLinha(bimestre);
+  const anoId = await anoEmFocoId();
+  const existente = await buscarLinha(bimestre, anoId);
   if (!existente) {
     return montar(bimestre, null);
   }
 
-  const { error } = await supabaseAdmin.from(TABELA).delete().eq('bimestre', bimestre);
+  const { error } = await supabaseAdmin.from(TABELA).delete().eq('bimestre', bimestre).eq('ano_id', anoId);
   if (error) {
     throw new AppError(400, `Falha ao remover o periodo: ${error.message}`);
   }

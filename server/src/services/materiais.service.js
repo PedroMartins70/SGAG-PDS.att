@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middlewares/error.middleware.js';
 import { registrarAuditoria } from '../utils/audit.js';
+import { anoEmFocoId } from './ano.service.js';
 
 const MB = 1024 * 1024;
 
@@ -273,6 +274,18 @@ export async function listarAulas({ usuario, turmaId }) {
     .order('created_at', { ascending: false });
 
   if (usuario.role === 'professor') {
+    // Só os materiais das turmas do ano letivo em foco (o atual, ou o arquivado que o professor abriu)
+    const anoId = await anoEmFocoId();
+    const { data: turmasDoAno, error: erroTurmasDoAno } = await supabaseAdmin
+      .from('turmas')
+      .select('id')
+      .eq('ano_id', anoId);
+    if (erroTurmasDoAno) {
+      throw new AppError(500, 'Falha ao listar os materiais');
+    }
+    const idsDoAno = (turmasDoAno ?? []).map((t) => t.id);
+    if (idsDoAno.length === 0) return [];
+    consulta = consulta.in('turma_id', idsDoAno);
     if (turmaId) consulta = consulta.eq('turma_id', turmaId);
   } else if (usuario.role === 'lider' || usuario.role === 'vice_lider') {
     const turmas = await turmasDoUsuario(usuario);
@@ -419,9 +432,11 @@ export async function gerarEnvioModelo({ bimestre, nome, tamanho, usuario }) {
 export async function listarModelos(usuario) {
   exigirPerfilDoModelo(usuario);
 
+  const anoId = await anoEmFocoId();
   const { data, error } = await supabaseAdmin
     .from('modelos_trabalho')
-    .select('bimestre, nome_original, mime, tamanho, observacao, updated_at');
+    .select('bimestre, nome_original, mime, tamanho, observacao, updated_at')
+    .eq('ano_id', anoId);
   if (error) {
     throw new AppError(500, 'Falha ao listar os modelos');
   }
@@ -447,10 +462,12 @@ export async function listarModelos(usuario) {
 export async function salvarModelo({ bimestre, caminho, nome, observacao, usuario }) {
   exigirProfessor(usuario);
 
+  const anoId = await anoEmFocoId();
   const { data: anterior } = await supabaseAdmin
     .from('modelos_trabalho')
     .select('*')
     .eq('bimestre', bimestre)
+    .eq('ano_id', anoId)
     .maybeSingle();
 
   if (!caminho && !anterior) {
@@ -458,6 +475,7 @@ export async function salvarModelo({ bimestre, caminho, nome, observacao, usuari
   }
 
   const linha = {
+    ano_id: anoId,
     bimestre,
     caminho: anterior?.caminho,
     nome_original: anterior?.nome_original,
@@ -481,7 +499,7 @@ export async function salvarModelo({ bimestre, caminho, nome, observacao, usuari
 
   const { data, error } = await supabaseAdmin
     .from('modelos_trabalho')
-    .upsert(linha, { onConflict: 'bimestre' })
+    .upsert(linha, { onConflict: 'ano_id,bimestre' })
     .select('id, bimestre, nome_original, tamanho, observacao, updated_at')
     .single();
 
@@ -513,10 +531,12 @@ export async function salvarModelo({ bimestre, caminho, nome, observacao, usuari
 export async function gerarLinkModelo({ bimestre, baixar, usuario }) {
   exigirPerfilDoModelo(usuario);
 
+  const anoId = await anoEmFocoId();
   const { data: modelo } = await supabaseAdmin
     .from('modelos_trabalho')
     .select('caminho, nome_original')
     .eq('bimestre', bimestre)
+    .eq('ano_id', anoId)
     .maybeSingle();
   if (!modelo) {
     throw new AppError(404, 'O modelo deste bimestre ainda nao foi enviado');
@@ -535,16 +555,18 @@ export async function gerarLinkModelo({ bimestre, baixar, usuario }) {
 export async function excluirModelo({ bimestre, usuario }) {
   exigirProfessor(usuario);
 
+  const anoId = await anoEmFocoId();
   const { data: modelo } = await supabaseAdmin
     .from('modelos_trabalho')
     .select('*')
     .eq('bimestre', bimestre)
+    .eq('ano_id', anoId)
     .maybeSingle();
   if (!modelo) {
     throw new AppError(404, 'Nao ha modelo enviado para este bimestre');
   }
 
-  const { error } = await supabaseAdmin.from('modelos_trabalho').delete().eq('bimestre', bimestre);
+  const { error } = await supabaseAdmin.from('modelos_trabalho').delete().eq('id', modelo.id);
   if (error) {
     throw new AppError(400, `Falha ao remover o modelo: ${error.message}`);
   }
