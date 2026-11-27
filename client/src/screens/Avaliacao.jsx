@@ -42,8 +42,9 @@ const vazio = () => Object.fromEntries(CRITERIOS.map((c) => [c.key, '']));
 /**
  * Tela do Líder/Vice-Líder sobre o seu grupo, com quatro abas:
  * - Avaliações: avalia cada integrante por bimestre (5 critérios, nota máxima
- *   1,00, comentário opcional). Uma avaliação já alterada pelo professor fica
- *   travada para o Líder/Vice-Líder. Também permite adicionar integrantes
+ *   1,00, comentário opcional). O líder só avalia depois que o professor libera
+ *   o bimestre e apenas uma vez por integrante; uma avaliação já alterada pelo
+ *   professor também fica travada. Também permite adicionar integrantes
  *   ao próprio grupo (até 7).
  * - Notas da banca: mostra (somente leitura) as notas e comentários dos
  *   avaliadores da banca para o grupo, por bimestre.
@@ -213,9 +214,10 @@ export default function Avaliacao() {
             </div>
           </div>
 
-          {/* Aviso de permissão (Vice em modo somente leitura) */}
+          {/* Aviso de permissão (bimestre não liberado pelo professor, vice em modo leitura etc.) */}
           {permissao && !permissao.podeEditar && (
-            <div className="rounded-lg border border-warning-soft bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
+            <div className="flex items-center gap-2 rounded-lg border border-warning-soft bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
+              <Lock className="h-4 w-4 shrink-0" />
               {permissao.motivo || 'Modo somente leitura.'}
             </div>
           )}
@@ -228,6 +230,9 @@ export default function Avaliacao() {
               {integrantes.map((integrante) => {
                 const ehVoce = nomeUsuario && integrante.nome_aluno === nomeUsuario;
                 const travadoPeloProfessor = integrante.avaliacao?.alterado_por_professor ?? false;
+                // Já avaliado por você neste bimestre: só o professor pode alterar
+                const jaAvaliadoPorVoce = Boolean(integrante.travada) && !travadoPeloProfessor;
+                const bloqueado = travadoPeloProfessor || jaAvaliadoPorVoce;
                 return (
                   <Card key={integrante.id} className="p-5">
                     <div className="mb-4 flex items-center gap-3">
@@ -252,13 +257,21 @@ export default function Avaliacao() {
                       </div>
                     )}
 
+                    {jaAvaliadoPorVoce && (
+                      <div className="mb-3 flex items-center gap-2 rounded-lg border border-warning-soft bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
+                        <Lock className="h-4 w-4 shrink-0" />
+                        Você já avaliou este integrante neste bimestre. Somente o professor pode alterar a nota.
+                      </div>
+                    )}
+
                     <AvaliaIntegrante
+                      key={`${integrante.id}-${bimestre}`}
                       integranteId={integrante.id}
                       grupoId={grupo.id}
                       bimestre={bimestre}
                       valoresIniciais={integrante.avaliacao ? deAvaliacao(integrante.avaliacao) : vazio()}
                       comentarioInicial={integrante.avaliacao?.comentario_esclarecimento ?? ''}
-                      podeEditar={(permissao?.podeEditar ?? false) && !travadoPeloProfessor}
+                      podeEditar={(permissao?.podeEditar ?? false) && !bloqueado}
                       onSalva={carregar}
                     />
                   </Card>
@@ -330,6 +343,7 @@ function AvaliaIntegrante({ integranteId, grupoId, bimestre, valoresIniciais, co
   const [comentario, setComentario] = useState(comentarioInicial);
   const [salvando, setSalvando] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [feedbackErro, setFeedbackErro] = useState(false);
 
   const numeros = CRITERIOS.map((c) => Number(valores[c.key]));
   const total = numeros.reduce((soma, n) => soma + (Number.isFinite(n) ? n : 0), 0);
@@ -341,6 +355,7 @@ function AvaliaIntegrante({ integranteId, grupoId, bimestre, valoresIniciais, co
   async function salvar() {
     setSalvando(true);
     setFeedback('');
+    setFeedbackErro(false);
     try {
       const corpo = { bimestre };
       for (const c of CRITERIOS) corpo[c.key] = Number(valores[c.key]);
@@ -353,6 +368,7 @@ function AvaliaIntegrante({ integranteId, grupoId, bimestre, valoresIniciais, co
       setFeedback('Avaliação salva!');
       onSalva();
     } catch (e) {
+      setFeedbackErro(true);
       setFeedback(e.message || 'Falha ao salvar.');
     } finally {
       setSalvando(false);
@@ -410,8 +426,12 @@ function AvaliaIntegrante({ integranteId, grupoId, bimestre, valoresIniciais, co
       </div>
 
       {feedback && (
-        <p className="mt-2 flex items-center gap-1 text-sm font-medium text-success">
-          <Check className="h-4 w-4" /> {feedback}
+        <p
+          className={`mt-2 flex items-center gap-1 text-sm font-medium ${
+            feedbackErro ? 'text-danger' : 'text-success'
+          }`}
+        >
+          {!feedbackErro && <Check className="h-4 w-4" />} {feedback}
         </p>
       )}
 

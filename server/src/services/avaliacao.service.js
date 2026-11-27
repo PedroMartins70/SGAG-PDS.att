@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../config/supabase.js';
 import { AppError } from '../middlewares/error.middleware.js';
 import { registrarAuditoria } from '../utils/audit.js';
 import { viceEstaLiberado } from './liberacaoVice.service.js';
+import { liderEstaLiberado } from './liberacaoLider.service.js';
 
 /**
  * Busca um grupo e garante que ele existe.
@@ -67,8 +68,9 @@ function validarBimestre(bimestre) {
  *
  * Regras:
  * - Professor: sempre pode editar.
- * - Líder: pode editar (se for o líder do grupo), exceto avaliações já
- *   alteradas pelo professor (controlado individualmente por integrante).
+ * - Líder: só pode editar se for o líder do grupo E o professor tiver liberado
+ *   a avaliação deste bimestre para a turma. Cada integrante só pode ser
+ *   avaliado uma vez pelo líder (controlado por integrante, na listagem).
  * - Vice-Líder: SÓ pode editar se o Professor tiver liberado a avaliação
  *   deste bimestre para o grupo (caso o líder não possa avaliar).
  *
@@ -76,9 +78,10 @@ function validarBimestre(bimestre) {
  * @param {Object[]} avaliacoesDoBimestre Avaliações existentes do grupo neste bimestre.
  * @param {Object} usuario Usuário autenticado.
  * @param {boolean} viceLiberado true se o professor liberou o vice neste bimestre.
- * @returns {{podeEditar: boolean, motivo: string|null, liderSubmeteu: boolean, viceLiberado: boolean}} Resultado da análise.
+ * @param {boolean} liderLiberado true se o professor liberou o líder neste bimestre.
+ * @returns {{podeEditar: boolean, motivo: string|null, liderSubmeteu: boolean, viceLiberado: boolean, liderLiberado: boolean}} Resultado da análise.
  */
-function calcularPermissao(grupo, avaliacoesDoBimestre, usuario, viceLiberado = false) {
+function calcularPermissao(grupo, avaliacoesDoBimestre, usuario, viceLiberado = false, liderLiberado = true) {
   const liderSubmeteu = avaliacoesDoBimestre.some((a) => a.avaliador_id === grupo.lider_id);
 
   let podeEditar = false;
@@ -88,7 +91,13 @@ function calcularPermissao(grupo, avaliacoesDoBimestre, usuario, viceLiberado = 
     podeEditar = true;
   } else if (usuario.role === 'lider') {
     podeEditar = usuario.id === grupo.lider_id;
-    if (!podeEditar) motivo = 'Voce nao e o lider deste grupo';
+    if (!podeEditar) {
+      motivo = 'Voce nao e o lider deste grupo';
+    } else if (!liderLiberado) {
+      podeEditar = false;
+      motivo =
+        'A avaliação deste bimestre ainda não foi liberada pelo professor. Formulário em modo leitura até a liberação.';
+    }
   } else if (usuario.role === 'vice_lider') {
     podeEditar = usuario.id === grupo.vice_lider_id;
     if (!podeEditar) {
@@ -102,12 +111,15 @@ function calcularPermissao(grupo, avaliacoesDoBimestre, usuario, viceLiberado = 
     motivo = 'Perfil sem permissao para avaliar';
   }
 
-  return { podeEditar, motivo, liderSubmeteu, viceLiberado };
+  return { podeEditar, motivo, liderSubmeteu, viceLiberado, liderLiberado };
 }
 
 /**
  * Lista as avaliações do grupo em um bimestre específico, juntamente com
  * os integrantes e a permissão de edição do usuário autenticado.
+ *
+ * Para líder e vice, cada integrante já avaliado (por eles ou pelo professor)
+ * vem com `travada: true`, indicando que não pode mais ser editado por eles.
  *
  * @param {string} grupoId UUID do grupo.
  * @param {Object} usuario Usuário autenticado.
@@ -127,20 +139,25 @@ export async function listarAvaliacoes(grupoId, usuario, bimestre = 1) {
     throw new AppError(500, 'Falha ao listar avaliacoes');
   }
 
-  const integrantes = resultIntegrantes.data.map((integrante) => ({
-    ...integrante,
-    avaliacao: resultAvaliacoes.data.find((a) => a.integrante_id === integrante.id) ?? null,
-  }));
+  const ehLider = usuario.role === 'lider';
+  const ehVice = usuario.role === 'vice_lider';
 
-  // A liberação só importa para o vice (o professor e o líder não dependem dela)
-  const viceLiberado =
-    usuario.role === 'vice_lider' ? await viceEstaLiberado(grupoId, bimestreValido) : false;
+  const integrantes = resultIntegrantes.data.map((integrante) => {
+    const avaliacao = resultAvaliacoes.data.find((a) => a.integrante_id === integrante.id) ?? null;
+    const travada =
+      (ehLider || ehVice) && Boolean(avaliacao) && (avaliacao.alterado_por_professor || avaliacao.avaliador_id === usuario.id);
+    return { ...integrante, avaliacao, travada };
+  });
+
+  // Cada liberação só importa para o seu perfil (o professor não depende delas)
+  const viceLiberado = ehVice ? await viceEstaLiberado(grupoId, bimestreValido) : false;
+  const liderLiberado = ehLider ? await liderEstaLiberado(grupoId, bimestreValido) : true;
 
   return {
     grupo: { id: grupo.id, turma_id: grupo.turma_id, nome: grupo.nome, lider_id: grupo.lider_id, vice_lider_id: grupo.vice_lider_id },
     bimestre: bimestreValido,
     integrantes,
-    permissao: calcularPermissao(grupo, resultAvaliacoes.data, usuario, viceLiberado),
+    permissao: calcularPermissao(grupo, resultAvaliacoes.data, usuario, viceLiberado, liderLiberado),
   };
 }
 
@@ -149,8 +166,8 @@ export async function listarAvaliacoes(grupoId, usuario, bimestre = 1) {
  * um bimestre específico.
  *
  * Quem avalia:
- * - O Líder avalia a qualquer momento (enquanto o professor não tiver
- *   alterado a nota).
+ * - O Líder SÓ avalia se o Professor tiver liberado o bimestre para a turma, e
+ *   apenas UMA vez por integrante/bimestre. Depois disso, só o professor edita.
  * - O Vice-Líder SÓ avalia se o Professor tiver liberado a avaliação do
  *   bimestre para o grupo. Mesmo liberado, ele não sobrescreve uma nota que o
  *   Líder já deu a esse integrante.
@@ -193,6 +210,20 @@ export async function submeterAvaliacao({ grupoId, integranteId, bimestre, notas
     }
     if (existente?.alterado_por_professor) {
       throw new AppError(403, 'O professor ja alterou esta avaliacao; somente ele pode edita-la agora');
+    }
+
+    // Trava de bimestre: o professor precisa ter liberado a turma
+    const liberado = await liderEstaLiberado(grupoId, bimestreValido);
+    if (!liberado) {
+      throw new AppError(403, 'A avaliacao deste bimestre ainda nao foi liberada pelo professor');
+    }
+
+    // O líder avalia cada integrante uma única vez por bimestre
+    if (existente?.avaliador_id === grupo.lider_id) {
+      throw new AppError(
+        403,
+        'Voce ja avaliou este integrante neste bimestre; somente o professor pode altera-la'
+      );
     }
   } else if (usuario.role === 'vice_lider') {
     if (usuario.id !== grupo.vice_lider_id) {
@@ -319,7 +350,7 @@ export async function excluirAvaliacao({ grupoId, integranteId, bimestre, coment
  * Lista o histórico de alterações (auditoria) das avaliações de um grupo,
  * já com o nome do usuário responsável e do integrante avaliado.
  *
- * Acesso permitido para: professor, líder do grupo e vice-líder do grupo.
+ * Acesso permitido para: professor, avaliador, líder do grupo e vice-líder do grupo.
  *
  * @param {string} grupoId UUID do grupo.
  * @param {Object} usuario Usuário autenticado.

@@ -14,6 +14,7 @@ import MateriaisProfessor from '../components/MateriaisProfessor.jsx';
 import MateriaisConsulta from '../components/MateriaisConsulta.jsx';
 import LinkPrivacidade from '../components/PoliticaPrivacidade.jsx';
 import AlterarSenha from '../components/TrocarSenha.jsx';
+import LiberacaoLider from '../components/LiberacaoLider.jsx';
 import { api } from '../services/api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import AnoLetivo from '../components/AnoLetivo.jsx';
@@ -22,6 +23,7 @@ import Avaliacao from './Avaliacao.jsx';
 /**
  * Painel principal.
  * - Professor: turmas (3A-3D) com até 7 grupos cada, com gestão e avaliação,
+ *   a liberação bimestral da avaliação do líder (por turma),
  *   o quadro "Avaliadores e turmas", o painel do período de avaliação da banca
  *   e a área de Materiais (slides das aulas e modelo do trabalho escrito).
  * - Avaliador da banca: só as turmas às quais foi vinculado e seus grupos, em
@@ -111,6 +113,13 @@ export default function Dashboard() {
     return (
       <>
         <VisaoTurmas dados={dados} avaliador={role === 'avaliador'} />
+
+        {/* Liberação da avaliação do Líder, por turma e bimestre (só o professor define) */}
+        {role === 'professor' && (
+          <div className="mt-12">
+            <LiberacaoLider turmas={dados?.turmas ?? []} />
+          </div>
+        )}
 
         {/* Quadro de avaliadores e das turmas de cada um (só o professor define) */}
         {role === 'professor' && (

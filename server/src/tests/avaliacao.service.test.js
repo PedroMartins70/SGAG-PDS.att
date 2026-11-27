@@ -33,17 +33,50 @@ beforeEach(() => {
 });
 
 describe('avaliacaoService.listarAvaliacoes', () => {
-  it('permite edicao para o lider do grupo', async () => {
+  it('permite edicao para o lider do grupo quando o bimestre esta liberado', async () => {
     const supabase = holder.supabase;
 
     supabase.queue('grupos', { data: GRUPO, error: null });
     supabase.queue('integrantes', { data: [INTEGRANTE], error: null });
     supabase.queue('avaliacoes', { data: [], error: null });
+    supabase.queue('liberacoes_lider', { data: { grupo_id: 'g1' }, error: null });
 
     const resultado = await listarAvaliacoes('g1', { id: 'lider-1', role: 'lider' });
 
     expect(resultado.permissao.podeEditar).toBe(true);
+    expect(resultado.permissao.liderLiberado).toBe(true);
     expect(resultado.integrantes).toHaveLength(1);
+  });
+
+  it('coloca o lider em modo somente leitura quando o professor nao liberou o bimestre', async () => {
+    const supabase = holder.supabase;
+
+    supabase.queue('grupos', { data: GRUPO, error: null });
+    supabase.queue('integrantes', { data: [INTEGRANTE], error: null });
+    supabase.queue('avaliacoes', { data: [], error: null });
+    supabase.queue('liberacoes_lider', { data: null, error: null });
+
+    const resultado = await listarAvaliacoes('g1', { id: 'lider-1', role: 'lider' }, 2);
+
+    expect(resultado.permissao.podeEditar).toBe(false);
+    expect(resultado.permissao.liderLiberado).toBe(false);
+    expect(resultado.permissao.motivo).toContain('liberada pelo professor');
+  });
+
+  it('marca como travada a avaliacao que o proprio lider ja fez', async () => {
+    const supabase = holder.supabase;
+
+    supabase.queue('grupos', { data: GRUPO, error: null });
+    supabase.queue('integrantes', { data: [INTEGRANTE], error: null });
+    supabase.queue('avaliacoes', {
+      data: [{ id: 'av1', integrante_id: 'i1', avaliador_id: 'lider-1' }],
+      error: null,
+    });
+    supabase.queue('liberacoes_lider', { data: { grupo_id: 'g1' }, error: null });
+
+    const resultado = await listarAvaliacoes('g1', { id: 'lider-1', role: 'lider' });
+
+    expect(resultado.integrantes[0].travada).toBe(true);
   });
 
   it('coloca o vice-lider em modo somente leitura quando o lider ja submeteu', async () => {
@@ -60,23 +93,25 @@ describe('avaliacaoService.listarAvaliacoes', () => {
 
     expect(resultado.permissao.podeEditar).toBe(false);
     expect(resultado.permissao.liderSubmeteu).toBe(true);
-    expect(resultado.permissao.motivo).toContain('somente leitura');
+    expect(resultado.permissao.motivo).toContain('modo leitura');
   });
 });
 
 describe('avaliacaoService.submeterAvaliacao', () => {
-  it('lider submete a avaliacao com sucesso', async () => {
+  it('lider submete a avaliacao com sucesso quando o bimestre esta liberado', async () => {
     const supabase = holder.supabase;
 
     supabase.queue('grupos', { data: GRUPO, error: null });
     supabase.queue('integrantes', { data: INTEGRANTE, error: null });
     supabase.queue('avaliacoes', { data: null, error: null });
+    supabase.queue('liberacoes_lider', { data: { grupo_id: 'g1' }, error: null });
     supabase.queue('avaliacoes', { data: { id: 'av1', ...NOTAS, integrante_id: 'i1' }, error: null });
     supabase.queue('audit_logs', { data: null, error: null });
 
     const resultado = await submeterAvaliacao({
       grupoId: 'g1',
       integranteId: 'i1',
+      bimestre: 1,
       notas: NOTAS,
       usuario: { id: 'lider-1', role: 'lider' },
     });
@@ -84,18 +119,61 @@ describe('avaliacaoService.submeterAvaliacao', () => {
     expect(resultado.integrante_id).toBe('i1');
   });
 
-  it('vice-lider submete quando o lider ainda nao avaliou', async () => {
+  it('BLOQUEIA o lider quando o professor nao liberou o bimestre', async () => {
     const supabase = holder.supabase;
 
     supabase.queue('grupos', { data: GRUPO, error: null });
     supabase.queue('integrantes', { data: INTEGRANTE, error: null });
     supabase.queue('avaliacoes', { data: null, error: null });
+    supabase.queue('liberacoes_lider', { data: null, error: null });
+
+    await expect(
+      submeterAvaliacao({
+        grupoId: 'g1',
+        integranteId: 'i1',
+        bimestre: 1,
+        notas: NOTAS,
+        usuario: { id: 'lider-1', role: 'lider' },
+      })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: 'A avaliacao deste bimestre ainda nao foi liberada pelo professor',
+    });
+  });
+
+  it('BLOQUEIA o lider que tenta avaliar o mesmo integrante duas vezes', async () => {
+    const supabase = holder.supabase;
+
+    supabase.queue('grupos', { data: GRUPO, error: null });
+    supabase.queue('integrantes', { data: INTEGRANTE, error: null });
+    supabase.queue('avaliacoes', { data: { id: 'av1', avaliador_id: 'lider-1' }, error: null });
+    supabase.queue('liberacoes_lider', { data: { grupo_id: 'g1' }, error: null });
+
+    await expect(
+      submeterAvaliacao({
+        grupoId: 'g1',
+        integranteId: 'i1',
+        bimestre: 1,
+        notas: NOTAS,
+        usuario: { id: 'lider-1', role: 'lider' },
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('vice-lider submete quando liberado e o lider ainda nao avaliou', async () => {
+    const supabase = holder.supabase;
+
+    supabase.queue('grupos', { data: GRUPO, error: null });
+    supabase.queue('integrantes', { data: INTEGRANTE, error: null });
+    supabase.queue('avaliacoes', { data: null, error: null });
+    supabase.queue('liberacoes_vice', { data: { grupo_id: 'g1' }, error: null });
     supabase.queue('avaliacoes', { data: { id: 'av1', integrante_id: 'i1' }, error: null });
     supabase.queue('audit_logs', { data: null, error: null });
 
     const resultado = await submeterAvaliacao({
       grupoId: 'g1',
       integranteId: 'i1',
+      bimestre: 1,
       notas: NOTAS,
       usuario: { id: 'vice-1', role: 'vice_lider' },
     });
@@ -103,23 +181,25 @@ describe('avaliacaoService.submeterAvaliacao', () => {
     expect(resultado.integrante_id).toBe('i1');
   });
 
-  it('BLOQUEIA o vice-lider quando o lider ja submeteu (trava concorrente)', async () => {
+  it('BLOQUEIA o vice-lider quando o lider ja avaliou o integrante', async () => {
     const supabase = holder.supabase;
 
     supabase.queue('grupos', { data: GRUPO, error: null });
     supabase.queue('integrantes', { data: INTEGRANTE, error: null });
     supabase.queue('avaliacoes', { data: { id: 'av1', avaliador_id: 'lider-1' }, error: null });
+    supabase.queue('liberacoes_vice', { data: { grupo_id: 'g1' }, error: null });
 
     await expect(
       submeterAvaliacao({
         grupoId: 'g1',
         integranteId: 'i1',
+        bimestre: 1,
         notas: NOTAS,
         usuario: { id: 'vice-1', role: 'vice_lider' },
       })
     ).rejects.toMatchObject({
       statusCode: 403,
-      message: 'O lider ja submeteu as notas; o vice-lider esta em modo somente leitura',
+      message: 'O lider ja avaliou este integrante; o vice-lider nao pode sobrescrever a nota',
     });
   });
 
@@ -133,6 +213,7 @@ describe('avaliacaoService.submeterAvaliacao', () => {
       submeterAvaliacao({
         grupoId: 'g1',
         integranteId: 'i1',
+        bimestre: 1,
         notas: NOTAS,
         usuario: { id: 'outro-lider', role: 'lider' },
       })
@@ -152,6 +233,7 @@ describe('avaliacaoService.submeterAvaliacao', () => {
       submeterAvaliacao({
         grupoId: 'g1',
         integranteId: 'i1',
+        bimestre: 1,
         notas: NOTAS,
         usuario: { id: 'x', role: 'aluno' },
       })
@@ -168,6 +250,7 @@ describe('avaliacaoService.submeterAvaliacao', () => {
       submeterAvaliacao({
         grupoId: 'g1',
         integranteId: 'i1',
+        bimestre: 1,
         notas: { ...NOTAS, comentario_esclarecimento: '  ' },
         usuario: { id: 'prof-1', role: 'professor' },
       })
@@ -177,7 +260,7 @@ describe('avaliacaoService.submeterAvaliacao', () => {
     });
   });
 
-  it('professor sobrescreve nota com esclarecimento e flag alterado_por_professor=true', async () => {
+  it('professor sobrescreve nota (sem depender de liberacao) com esclarecimento e flag alterado_por_professor=true', async () => {
     const supabase = holder.supabase;
 
     supabase.queue('grupos', { data: GRUPO, error: null });
@@ -192,6 +275,7 @@ describe('avaliacaoService.submeterAvaliacao', () => {
     const resultado = await submeterAvaliacao({
       grupoId: 'g1',
       integranteId: 'i1',
+      bimestre: 1,
       notas: { ...NOTAS, comentario_esclarecimento: 'Reavaliacao da banca' },
       usuario: { id: 'prof-1', role: 'professor' },
     });
@@ -211,6 +295,7 @@ describe('avaliacaoService.excluirAvaliacao', () => {
     const resultado = await excluirAvaliacao({
       grupoId: 'g1',
       integranteId: 'i1',
+      bimestre: 1,
       comentario: 'Nota excluida pela banca',
       professorId: 'prof-1',
     });
@@ -227,6 +312,7 @@ describe('avaliacaoService.excluirAvaliacao', () => {
       excluirAvaliacao({
         grupoId: 'g1',
         integranteId: 'i1',
+        bimestre: 1,
         comentario: 'Justificativa',
         professorId: 'prof-1',
       })

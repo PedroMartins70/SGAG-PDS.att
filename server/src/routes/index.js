@@ -5,6 +5,7 @@ import profileRoutes from './profile.routes.js';
 import turmaRoutes from './turma.routes.js';
 import grupoRoutes from './grupo.routes.js';
 import avaliacaoRoutes from './avaliacao.routes.js';
+import liberacaoLiderRoutes from './liberacaoLider.routes.js';
 import arquivoRoutes from './arquivo.routes.js';
 import dashboardRoutes from './dashboard.routes.js';
 import auditRoutes from './audit.routes.js';
@@ -20,6 +21,8 @@ router.use(iniciarContextoAno);
 
 router.use('/auth', authRoutes);
 router.use('/profiles', profileRoutes);
+// Liberação da avaliação do líder por turma (registrada antes de /turmas)
+router.use(liberacaoLiderRoutes);
 router.use('/turmas', turmaRoutes);
 router.use(grupoRoutes);
 router.use(avaliacaoRoutes);

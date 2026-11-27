@@ -163,6 +163,15 @@ export const liberacaoViceSchema = z.object({
 });
 
 /**
+ * Schema para liberar (true) ou travar (false) a avaliação do Líder em um
+ * bimestre, para todos os grupos de uma turma (exclusivo do Professor).
+ */
+export const liberacaoLiderSchema = z.object({
+  bimestre: bimestreSchema,
+  liberado: z.boolean({ invalid_type_error: 'Informe se a avaliacao do lider esta liberada' }),
+});
+
+/**
  * Schema de query da listagem de avaliações (bimestre opcional, padrão 1).
  */
 export const listarAvaliacoesQuerySchema = z.object({
