@@ -9,6 +9,16 @@ import { SITUACOES, textoDoPeriodo } from '../lib/periodoBanca.js';
 
 const BIMESTRES = [1, 2, 3, 4];
 
+/**
+ * Áreas usadas na média por área (pedido do professor, para lançar as notas
+ * separadas no sistema da escola). Cada área soma os blocos da ficha da banca.
+ */
+const AREAS = [
+  { id: 'escrita', titulo: 'Escrita', blocos: ['topicos', 'abnt_coerencia'], maximo: 2 },
+  { id: 'apresentacao', titulo: 'Apresentação', blocos: ['apresentacao_oral'], maximo: 1 },
+  { id: 'pitch', titulo: 'Pitch', blocos: ['pitch'], maximo: 1 },
+];
+
 /** Formata a data no padrão brasileiro (dd/mm/aaaa). */
 function formatarData(iso) {
   if (!iso) return '';
@@ -23,6 +33,9 @@ function formatarData(iso) {
  *   cada avaliador e o nome genérico ao lado (ex.: "Maria (Avaliador 2)").
  * - Líder e Vice-Líder: veem as avaliações (somente leitura), com os
  *   avaliadores ANÔNIMOS ("Avaliador 1", "Avaliador 2"...).
+ *
+ * Para quem só consulta (professor, líder, vice), aparece a média geral da banca
+ * e também a média por área (Escrita, Apresentação e Pitch).
  *
  * O servidor decide quem pode editar e quais nomes aparecem; este componente
  * apenas mostra o que recebeu.
@@ -158,6 +171,10 @@ export default function AvaliacaoBanca({ grupoId, bimestre: bimestreExterno }) {
                   {formatarNota(TOTAL_MAXIMO)} ({dados.resumo.quantidade} avaliadores)
                 </p>
               )}
+
+              {/* Média por área (Escrita, Apresentação e Pitch) */}
+              <MediasPorArea avaliacoes={dados.avaliacoes} />
+
               {dados.avaliacoes.map((avaliacao) => (
                 <CartaoAvaliador key={avaliacao.id} avaliacao={avaliacao} />
               ))}
@@ -200,6 +217,82 @@ function AvisoPeriodo({ periodo, destaque = false }) {
       <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${situacao.classe}`}>{situacao.texto}</span>
       {textoDoPeriodo(periodo)}
     </p>
+  );
+}
+
+/** Converte uma nota em centavos inteiros (evita erro de arredondamento ao somar). */
+const emCentavos = (valor) => Math.round((Number(valor) || 0) * 100);
+
+/**
+ * Média por área da banca: para cada avaliador soma as notas dos blocos da área
+ * e depois tira a média entre os avaliadores. A tabela mostra também a nota de
+ * cada avaliador em cada área, para conferência.
+ *
+ * - Escrita = Tópicos obrigatórios + Normas ABNT e coerência (máx. 2,00)
+ * - Apresentação = Apresentação oral (máx. 1,00)
+ * - Pitch = Apresentação pitch (máx. 1,00)
+ *
+ * @param {Object} props Propriedades.
+ * @param {Object[]} props.avaliacoes Avaliações da banca no bimestre (já sem nomes para líder/vice).
+ * @returns {JSX.Element} Tabela com a média por área.
+ */
+function MediasPorArea({ avaliacoes }) {
+  const quantidade = avaliacoes.length;
+
+  const linhas = AREAS.map((area) => {
+    const porAvaliador = avaliacoes.map((avaliacao) =>
+      area.blocos.reduce((soma, blocoId) => soma + emCentavos(avaliacao.notas?.[blocoId]), 0)
+    );
+    const total = porAvaliador.reduce((soma, centavos) => soma + centavos, 0);
+    const mediaCentavos = Math.round(total / quantidade);
+    return { area, porAvaliador, mediaCentavos };
+  });
+
+  return (
+    <Card className="p-4 sm:p-5">
+      <h3 className="font-display text-base font-bold text-text">Média por área</h3>
+      <p className="mt-1 text-xs text-text-muted">
+        Soma das notas de cada avaliador na área, e a média entre os {quantidade}{' '}
+        {quantidade === 1 ? 'avaliador' : 'avaliadores'}.
+      </p>
+
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-max border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-border text-left text-xs text-text-muted">
+              <th className="py-2 pr-4 font-semibold">Área</th>
+              {avaliacoes.map((avaliacao, indice) => {
+                const { nome, rotulo } = avaliacao.avaliador ?? {};
+                return (
+                  <th key={avaliacao.id} className="px-3 py-2 text-right font-semibold">
+                    {rotulo ?? nome ?? `Avaliador ${indice + 1}`}
+                  </th>
+                );
+              })}
+              <th className="py-2 pl-3 text-right font-bold text-text">Média</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map(({ area, porAvaliador, mediaCentavos }) => (
+              <tr key={area.id} className="border-b border-border last:border-0">
+                <td className="py-2 pr-4 font-semibold text-text">
+                  {area.titulo}{' '}
+                  <span className="text-xs font-normal text-text-muted">/ {formatarNota(area.maximo)}</span>
+                </td>
+                {porAvaliador.map((centavos, indice) => (
+                  <td key={avaliacoes[indice].id} className="px-3 py-2 text-right text-text-muted">
+                    {formatarNota(centavos / 100)}
+                  </td>
+                ))}
+                <td className="py-2 pl-3 text-right font-display text-base font-extrabold text-primary">
+                  {formatarNota(mediaCentavos / 100)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }
 
